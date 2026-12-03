@@ -1,0 +1,7 @@
+version = 1
+project_id = "b0d71040-22a4-40a5-98f2-f02ea7e97109"
+mode = "archive"
+source = "specstory"
+capture = "project"
+paths = [".specstory/history", ".claude/plans"]
+export_ignore = true

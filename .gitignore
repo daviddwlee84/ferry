@@ -7,3 +7,7 @@ dist/
 /site/
 /.cache/
 /.venv/
+# BEGIN dev agent-history
+/.specstory/history
+/.claude/plans
+# END dev agent-history

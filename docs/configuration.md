@@ -90,11 +90,12 @@ not a full content comparison. Settling is a heuristic, not a filesystem snapsho
 
 | Section / setting | Purpose |
 | --- | --- |
-| `sender.stage_dir` | Local staging; defaults to `<state_dir>/stage`. |
+| `sender.stage_dir` | Local staging; defaults to `<state_dir>/stage`. One job per directory: a second job is refused. |
 | `sender.stage_cap = "50GB"` | Pause new packing when staged data reaches the cap; not a hard disk quota. |
 | `sender.read_blocked = ["Mon-Fri 09:15-15:30 Asia/Shanghai"]` | Block starting new packing during these windows; uploads continue. |
 | `sender.delete_source = "never"` | Default; retain sources. See [deletion policies](operations.md#source-deletion). |
 | `receiver.dest` | Required for receiving; supports `{key}` and slices such as `{key[0:4]}`. |
+| `receiver.from_job` | Name of the sending job if it is not this job's name; units of any other job are refused. |
 | `receiver.extract = false` | Default; keep tar archives. Raw files are placed under their payload filenames. |
 | `receiver.min_free = "20GB"` | Require this floor plus about twice the payload size before receiving. |
 

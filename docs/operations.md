@@ -40,6 +40,10 @@ prefix. Do not delete ledgers, staged manifests, or destination partial files to
 reused; downloaded parts are checked by SHA-256 before reuse. One sender and one
 receiver may run per job on a host; a second instance of either side fails fast.
 
+A failed listing or download does not end a running side: it is logged, recorded as
+`failed` in the ledger, and retried after 1 minute, then at growing intervals up to 1 hour.
+A unit that fails 8 times is left on the relay until the receiver is restarted.
+
 Inspect `<state_dir>/sender.jsonl`, `receiver.jsonl`, and side logs when progress
 stalls. Check read windows, settling, staging space, remote limits, destination
 free space, and preflight errors. Keep credentials and session files out of reports.

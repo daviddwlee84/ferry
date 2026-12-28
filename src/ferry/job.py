@@ -62,6 +62,8 @@ class ReceiverSpec:
     #: Wait instead of receiving while the destination has less free space than this
     #: plus about twice the unit size (download + reassembly/extract).
     min_free: int = 0
+    #: Name of the sending job; only its units are accepted. None: the same name as ours.
+    from_job: str | None = None
 
 
 @dataclass(frozen=True)
@@ -170,8 +172,11 @@ def job_from_dict(data: dict, path: Path | None = None) -> Job:
         receiver = None
         if "receiver" in data:
             rc = data["receiver"]
+            if rc.get("from_job") is not None and not _KEY.fullmatch(rc["from_job"]):
+                raise JobError(f"receiver.from_job {rc['from_job']!r} must be [A-Za-z0-9._-]")
             receiver = ReceiverSpec(dest=rc["dest"], extract=bool(rc.get("extract", False)),
-                                    min_free=parse_size(rc.get("min_free", 0)) or 0)
+                                    min_free=parse_size(rc.get("min_free", 0)) or 0,
+                                    from_job=rc.get("from_job"))
         remote = RemoteSpec(adapter=r["adapter"], prefix=r["prefix"].rstrip("/"),
                             part_size=parse_size(r.get("part_size")),
                             min_free=parse_size(r.get("min_free", 0)) or 0,

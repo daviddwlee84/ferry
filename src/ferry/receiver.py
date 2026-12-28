@@ -57,8 +57,21 @@ def receive(job: Job, *, once: bool = False, follow: bool = False, allow_proxy: 
         led.append("start", once=once, follow=follow, allow_proxy=allow_proxy)
         attempts: dict[str, int] = {}
         retry_at: dict[str, float] = {}
+        outages = 0
         while not stop.is_set():
-            entries = adapter.list(job.remote.prefix)
+            try:
+                entries = adapter.list(job.remote.prefix)
+            except Exception as e:
+                # The relay is away, not the unit broken: wait for it instead of ending.
+                if once:
+                    raise
+                delay = min(RETRY_BASE * 2 ** min(outages, 10), RETRY_MAX)
+                outages += 1
+                log.error("listing the relay failed: %s; retry in %.0fs", e, delay)
+                led.append("failed", stage="list", error=str(e)[:500])
+                stop.wait(delay)
+                continue
+            outages = 0
             keys = sorted(e.rstrip("/") for e in entries
                           if e.endswith("/") and not e.startswith("_"))
             verified = led.keys("verified")
@@ -71,12 +84,13 @@ def receive(job: Job, *, once: bool = False, follow: bool = False, allow_proxy: 
                     continue
                 if attempts.get(key, 0) >= MAX_ATTEMPTS or time.monotonic() < retry_at.get(key, 0):
                     continue
-                text = adapter.get_text(f"{unit_dir(job.remote.prefix, key)}/manifest.json",
-                                        scratch)
-                if text is None:
-                    continue  # still uploading
                 try:
+                    text = adapter.get_text(f"{unit_dir(job.remote.prefix, key)}/manifest.json",
+                                            scratch)
+                    if text is None:
+                        continue  # still uploading
                     manifest = Manifest.from_json(text)
+                    _check_sender(job, manifest)
                     if verified.get(key, {}).get("sha256") == manifest.sha256:
                         # verified earlier; only the relay cleanup did not finish
                         adapter.delete(unit_dir(job.remote.prefix, key))
@@ -102,10 +116,7 @@ def receive(job: Job, *, once: bool = False, follow: bool = False, allow_proxy: 
                         failed.append(key)
             if once:
                 break
-            if not follow and not progressed and \
-                    adapter.stat(sender_done_path(job.remote.prefix)) is not None and \
-                    not any(e.endswith("/") and not e.startswith("_")
-                            for e in adapter.list(job.remote.prefix)):
+            if not follow and not progressed and _all_received(job, adapter, log):
                 log.info("sender finished and relay is empty; receiver done")
                 break
             if not progressed:
@@ -114,6 +125,26 @@ def receive(job: Job, *, once: bool = False, follow: bool = False, allow_proxy: 
         led.append("stop")
         return ReceiveResult(verified=len(done), failed=[k for k in failed if k not in done],
                              verified_bytes=sum(r["size"] for r in done.values()))
+
+
+def _all_received(job: Job, adapter, log) -> bool:
+    """The sender has finished and nothing is left on the relay."""
+    try:
+        return adapter.stat(sender_done_path(job.remote.prefix)) is not None and \
+            not any(e.endswith("/") and not e.startswith("_")
+                    for e in adapter.list(job.remote.prefix))
+    except Exception as e:
+        log.error("asking the relay whether the sender is done failed: %s", e)
+        return False
+
+
+def _check_sender(job: Job, m: Manifest) -> None:
+    """Refuse another job's unit: its checksums match, but they say nothing about whose it is."""
+    assert job.receiver is not None
+    expected = job.receiver.from_job or job.name
+    if m.job != expected:
+        raise VerifyError(f"{m.key}: sent by job {m.job!r}, expected {expected!r}; do two jobs "
+                          "share a stage_dir or a prefix? (receiver.from_job accepts another name)")
 
 
 def _has_room(job: Job, m: Manifest, log) -> bool:

@@ -6,6 +6,8 @@ formats may still change between minor versions).
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 - `[receiver] from_job`: the name of the sending job, for a receiver whose job has another
   name.
@@ -66,5 +68,6 @@ source deletion policies; direct-egress guard; per-side bandwidth caps; host-wid
 budget, transfer windows and daily quotas; configuration wizard; systemd/cron service
 generation; documentation site.
 
+[0.3.0]: https://github.com/daviddwlee84/ferry/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/daviddwlee84/ferry/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/daviddwlee84/ferry/releases/tag/v0.1.0

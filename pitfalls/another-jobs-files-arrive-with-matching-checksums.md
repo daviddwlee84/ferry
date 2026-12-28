@@ -12,5 +12,5 @@ under its own prefix. A checksum proves that a file arrived as it was packed, no
 **Fix:** stop both sides of both jobs, compare the sha256 of source and destination for
 **both** jobs, and send again what differs, each job with its own `stage_dir` and `prefix`.
 
-**Prevention:** since the version after 0.2.0 a `stage_dir` is locked by its job, units left by another job
-are refused, and the receiver checks the job name in the manifest.
+**Prevention:** since 0.3.0 a `stage_dir` is locked by its job, units left by another job are
+refused, and the receiver checks the job name in the manifest.

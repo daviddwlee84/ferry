@@ -22,6 +22,7 @@ from .core import (
     preflight,
     remove_inside,
     require,
+    stage_lock,
 )
 from .fingerprint import fingerprint
 from .job import Job, Unit, enumerate_units
@@ -47,12 +48,11 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
     stop = stop or threading.Event()
     log = logger(job, "sender")
     adapter = adapter_for(job, "sender")
-    with instance_lock(job, "sender"):
+    with instance_lock(job, "sender"), stage_lock(job):
         require(preflight(job, adapter, allow_proxy=allow_proxy), log)
         led = ledger(job, "sender")
         led.append("start", follow=follow, allow_proxy=allow_proxy, adapter=adapter.name)
         stage = job.sender.stage_dir
-        stage.mkdir(parents=True, exist_ok=True)
         part_size = job.remote.part_size or adapter.default_part_size
         if adapter.max_part_size and (part_size is None or part_size > adapter.max_part_size):
             raise ValueError(f"part_size must be <= {adapter.max_part_size} for {adapter.name}")
@@ -65,7 +65,17 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
             first_pass = True
             try:
                 while not stop.is_set():
-                    inventory = _read_inventory(job, adapter, led, log)
+                    try:
+                        inventory = _read_inventory(job, adapter, led, log)
+                    except Exception as e:
+                        # Without it, units the receiver already holds would be sent again.
+                        if not follow:
+                            raise
+                        log.error("reading the receiver inventory failed: %s; retry in %ds", e,
+                                  INITIAL_BACKOFF)
+                        led.append("failed", stage="inventory", error=str(e)[:500])
+                        stop.wait(INITIAL_BACKOFF)
+                        continue
                     for unit, fp, revision in _candidates(job, led, stage, first_pass,
                                                           inventory, log):
                         if stop.is_set():
@@ -109,7 +119,12 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                 if errors:
                     raise errors[0]
                 if ack:
-                    _consume_acks(job, adapter, led, log)
+                    try:
+                        _consume_acks(job, adapter, led, log)
+                    except Exception as e:  # sources are kept; the acks are read again later
+                        log.error("reading acks failed: %s", e)
+                        led.append("failed", stage="acks", error=str(e)[:500])
+                        stop.wait(min(poll, INITIAL_BACKOFF))
                 items = staged(stage)
                 if not items:
                     if pack_done.is_set() and not follow:

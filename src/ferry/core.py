@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import os
 import shutil
@@ -14,6 +15,7 @@ from .adapters import Adapter, make_adapter
 from .egress import check_routes, proxy_vars_present
 from .host import HostBudget, load_host_budget
 from .job import Job
+from .pack import staged
 from .proc import transfer_deadline, transfer_stall
 from .protocol import Ledger
 from .windows import seconds_until_close, wait_seconds
@@ -199,6 +201,46 @@ def instance_lock(job: Job, side: str):
     fh.write(str(os.getpid()))
     fh.flush()
     try:
+        yield
+    finally:
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        fh.close()
+
+
+@contextmanager
+def stage_lock(job: Job):
+    """One job per staging directory.
+
+    Units are staged by key alone, so a second job here would pack over the first one's
+    units and push them under its own prefix; every checksum would still match.
+    """
+    stage = job.sender.stage_dir
+    stage.mkdir(parents=True, exist_ok=True)
+    fh = (stage / ".ferry.lock").open("a+")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.seek(0)
+        holder = fh.read().strip() or "?"
+        fh.close()
+        raise AlreadyRunning(f"stage_dir {stage} is in use by ferry job {holder}; "
+                             "give each job its own sender.stage_dir") from None
+    try:
+        foreign = {}
+        for unit in staged(stage):
+            owner = json.loads((unit / "manifest.json").read_text()).get("job")
+            if owner != job.name:
+                foreign.setdefault(owner, []).append(unit.name)
+        if foreign:
+            found = "; ".join(f"{len(v)} of job {k} ({v[0]}{', ...' if v[1:] else ''})"
+                              for k, v in foreign.items())
+            raise PreflightError(
+                f"stage_dir {stage} holds units of another job: {found}. Give job {job.name} its "
+                "own sender.stage_dir, or let the other job finish sending them first")
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{job.name} (pid {os.getpid()})")
+        fh.flush()
         yield
     finally:
         fcntl.flock(fh, fcntl.LOCK_UN)

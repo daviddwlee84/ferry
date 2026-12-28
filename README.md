@@ -186,7 +186,9 @@ ferry inventory job.toml [--root PATH]     # receiver: publish fingerprints for 
 ferry status job.toml [--side receiver] [--scan-source] [--remote] [--json]
 ```
 
-A second sender (or receiver) for the same job on the same host exits immediately.
+A second sender (or receiver) for the same job on the same host exits immediately. So does
+a sender whose `stage_dir` is used by another job: give every job its own `stage_dir` and
+its own `prefix`. The receiver refuses units sent under another job name.
 
 ### Running unattended
 

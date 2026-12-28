@@ -6,6 +6,24 @@ formats may still change between minor versions).
 
 ## Unreleased
 
+### Added
+- `[receiver] from_job`: the name of the sending job, for a receiver whose job has another
+  name.
+
+### Changed
+- **The receiver only accepts units of its own job name** (or of `from_job`). A unit of
+  another job is a recorded failure and stays on the relay. Jobs named alike on both
+  hosts are unaffected.
+- One sender per `stage_dir`: a second job fails at once, and a job refuses to start on a
+  `stage_dir` that still holds units of another job. Before, two jobs with equal unit keys
+  packed over each other and delivered each other's files with matching checksums.
+
+### Fixed
+- `ferry receive` no longer ends when a manifest cannot be downloaded or the relay cannot
+  be listed; both are retried with the usual delays. `--once` still reports them.
+- `ferry send` no longer ends when the acks, or with `--follow` the receiver inventory,
+  cannot be read.
+
 ## [0.2.0] - 2026-11-04
 
 ### Added

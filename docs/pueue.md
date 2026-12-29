@@ -122,7 +122,8 @@ that your intended batch arrived:
 
 - `receive --once` scans the relay once; incomplete uploads or insufficient
   destination space can leave units behind without failing that pass.
-- A sender can skip units that have not settled yet.
+- A sender can skip units that have not settled yet; it warns about them, and
+  `send --wait-settled` waits for them instead.
 - Current SIGTERM handling can stop Ferry and return 0 with work still incomplete.
 
 After diagnosing a failure, rerun the same job with the same persistent state.

@@ -45,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument("--allow-proxy", action="store_true",
                        help="accept proxied egress for this run (recorded in the ledger)")
         c.add_argument("--poll", type=float, default=60, help="idle poll seconds")
+        if name == "send":
+            c.add_argument("--wait-settled", action="store_true",
+                           help="do not finish while units are held back by `settle`")
         if name == "receive":
             c.add_argument("--once", action="store_true", help="single pass over the relay")
     c = job_cmd("inventory", "receiver: fingerprint data already held and publish it so the "
@@ -166,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "send":
                 result = send(job, follow=args.follow, allow_proxy=args.allow_proxy,
-                              poll=args.poll, stop=stop)
+                              poll=args.poll, wait_settled=args.wait_settled, stop=stop)
             else:
                 result = receive(job, once=args.once, follow=args.follow,
                                  allow_proxy=args.allow_proxy, poll=args.poll, stop=stop)
@@ -174,7 +177,10 @@ def main(argv: list[str] | None = None) -> int:
             stop.set()
             return 130
         summary = asdict(result)
-        counts = ", ".join(f"{k} {v}" for k, v in summary.items() if k != "failed")
+        lists = ("failed", "settling")
+        counts = ", ".join(f"{k} {v}" for k, v in summary.items() if k not in lists)
+        if left := summary.get("settling"):
+            counts += f"; NOT sent, still settling: {', '.join(left)}"
         _print(args, summary, counts + (f"; failed: {', '.join(result.failed)}"
                                         if result.failed else ""))
         return 1 if result.failed else 0

@@ -6,6 +6,17 @@ formats may still change between minor versions).
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- `ferry send --wait-settled`: without `--follow`, do not finish while units are held back by
+  `settle`.
+
+### Changed
+- `ferry send` warns about the units it leaves behind because they had not settled, names
+  them in its summary, and tells the receiver, which warns as well. Before, both sides
+  ended as if everything had been sent.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -68,6 +79,7 @@ source deletion policies; direct-egress guard; per-side bandwidth caps; host-wid
 budget, transfer windows and daily quotas; configuration wizard; systemd/cron service
 generation; documentation site.
 
+[0.4.0]: https://github.com/daviddwlee84/ferry/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/daviddwlee84/ferry/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/daviddwlee84/ferry/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/daviddwlee84/ferry/releases/tag/v0.1.0

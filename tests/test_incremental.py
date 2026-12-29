@@ -75,6 +75,34 @@ def test_settle_holds_back_fresh_units(make_job):
     assert send(job, **FAST).pushed == 1
 
 
+def test_units_left_settling_are_reported_on_both_sides(make_job):
+    job, src, _ = make_job(days=("20200102", "20200103"))
+    old = time.time() - 7200
+    for p in src.rglob("*20200102*"):
+        for q in (p, *p.rglob("*")):
+            os.utime(q, (old, old))
+    job = dataclasses.replace(job, name="left-settling",  # loggers are kept by job name
+                              units=dataclasses.replace(job.units, settle_seconds=3600))
+    result = send(job, **FAST)
+    assert (result.pushed, result.settling, result.failed) == (1, ["20200103"], [])
+    received = receive(job, **FAST)
+    assert received.verified == 1
+    for side, words in (("sender", "NOT sent"), ("receiver", "left 1 units behind")):
+        warned = [line for line in (job.state_dir / f"{side}.log").read_text().splitlines()
+                  if " WARNING " in line]
+        assert len(warned) == 1 and words in warned[0] and "20200103" in warned[0]
+
+
+def test_wait_settled_sends_every_unit_before_it_finishes(make_job):
+    job, src, _ = make_job(days=("20200102", "20200103"))
+    now = time.time()
+    for p in src.rglob("*"):
+        os.utime(p, (now, now))
+    job = dataclasses.replace(job, units=dataclasses.replace(job.units, settle_seconds=1.0))
+    result = send(job, wait_settled=True, **FAST)
+    assert (result.pushed, result.settling) == (2, [])
+
+
 def test_glob_keys_never_collide_with_protocol_names(tmp_path):
     root = tmp_path / "src"
     for d in ("_index", "_audit"):

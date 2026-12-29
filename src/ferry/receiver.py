@@ -130,9 +130,15 @@ def receive(job: Job, *, once: bool = False, follow: bool = False, allow_proxy: 
 def _all_received(job: Job, adapter, log) -> bool:
     """The sender has finished and nothing is left on the relay."""
     try:
-        return adapter.stat(sender_done_path(job.remote.prefix)) is not None and \
-            not any(e.endswith("/") and not e.startswith("_")
-                    for e in adapter.list(job.remote.prefix))
+        marker = sender_done_path(job.remote.prefix)
+        if adapter.stat(marker) is None or any(e.endswith("/") and not e.startswith("_")
+                                               for e in adapter.list(job.remote.prefix)):
+            return False
+        left = json.loads(adapter.get_text(marker, job.state_dir / "scratch")).get("settling")
+        if left:
+            log.warning("the sender left %d units behind that had not settled yet: %s",
+                        len(left), ", ".join(left))
+        return True
     except Exception as e:
         log.error("asking the relay whether the sender is done failed: %s", e)
         return False

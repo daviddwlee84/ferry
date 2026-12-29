@@ -103,6 +103,11 @@ With `extract = true`, tar member paths are extracted beneath `dest`; affected
 unit paths are replaced wholesale. Use a dedicated destination, not directories
 containing unrelated files. Leave room beyond the staging cap for a whole unit.
 
+## Hooks
+
+`[[hooks]]` tables run commands when a unit or a whole batch has arrived, or when something
+failed. See [Hooks](hooks.md).
+
 ## Relay and adapter selection
 
 `[remote]` requires `adapter` and `prefix`. Sizes accept strings such as `50GB`

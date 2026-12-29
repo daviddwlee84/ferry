@@ -25,6 +25,7 @@ from .core import (
     stage_lock,
 )
 from .fingerprint import fingerprint
+from .hooks import Hooks
 from .job import Job, Unit, enumerate_units
 from .pack import dir_bytes, pack_unit, staged
 from .proc import WindowClosed
@@ -42,6 +43,7 @@ class SendResult:
     source_deleted: int
     failed: list[str]
     settling: list[str] = field(default_factory=list)  # left behind: too young for `settle`
+    hooks_owed: list[str] = field(default_factory=list)  # hooks that have not succeeded yet
 
 
 def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: float = 60,
@@ -114,6 +116,9 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
             finally:
                 pack_done.set()
 
+        hooks = Hooks(job, "sender", led, log, stop)
+        hooks.run_owed()
+        _withdraw_done(job, adapter, led, log)
         packer = threading.Thread(target=pack_loop, name="ferry-pack", daemon=True)
         packer.start()
         backoff = INITIAL_BACKOFF
@@ -128,6 +133,9 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                         log.error("reading acks failed: %s", e)
                         led.append("failed", stage="acks", error=str(e)[:500])
                         stop.wait(min(poll, INITIAL_BACKOFF))
+                for key in failed:
+                    hooks.failed(key, key=key, error="could not be packed")
+                hooks.run_owed()
                 items = staged(stage)
                 if not items:
                     if pack_done.is_set() and not follow:
@@ -139,7 +147,7 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                     continue
                 directory = items[0]
                 try:
-                    if not _push_unit(job, adapter, directory, led, log, stop, poll):
+                    if not _push_unit(job, adapter, directory, led, log, stop, poll, hooks):
                         continue  # waited on backpressure
                     backoff = INITIAL_BACKOFF
                 except WindowClosed as e:
@@ -151,6 +159,8 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                     led.append("failed", directory.name, stage="push", error=str(e)[:500])
                     stop.wait(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF)
+            for key in failed:  # one may have failed since the loop last looked
+                hooks.failed(key, key=key, error="could not be packed")
             if not stop.is_set() and not follow:
                 done = {"finished_at": utcnow(), "pushed": len(led.keys("pushed")),
                         "settling": settling}
@@ -161,6 +171,17 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                     log.warning("%d units were NOT sent, their files are younger than `settle`: "
                                 "%s; run again later or use --wait-settled", len(settling),
                                 ", ".join(settling))
+                    if hooks.wants("complete"):
+                        log.warning("`complete` hooks are not run: units were left behind")
+                elif failed:
+                    log.warning("`complete` hooks are not run: %d units failed", len(failed))
+                else:
+                    hooks.emit("complete", done["finished_at"], finished_at=done["finished_at"],
+                               units=done["pushed"],
+                               bytes=sum(r["size"] for r in led.keys("pushed").values()))
+        except Exception as e:
+            hooks.failed("run", error=str(e)[:500])
+            raise
         finally:
             stop.set()
             packer.join(timeout=60)
@@ -168,7 +189,20 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
         led.append("stop")
         return SendResult(pushed=len(pushed), pushed_bytes=sum(r["size"] for r in pushed.values()),
                           source_deleted=len(led.keys("source_deleted")), failed=failed,
-                          settling=settling)
+                          settling=settling, hooks_owed=hooks.owed())
+
+
+def _withdraw_done(job: Job, adapter, led, log) -> None:
+    """Take back what an earlier run said about having finished, before new units go up.
+
+    Otherwise a receiver that looks between two units takes the relay for empty and done."""
+    marker = sender_done_path(job.remote.prefix)
+    try:
+        if adapter.stat(marker) is not None:
+            adapter.delete(marker)
+    except Exception as e:
+        log.error("removing the finished mark of an earlier run failed: %s", e)
+        led.append("failed", stage="withdraw_done", error=str(e)[:500])
 
 
 def _sent(led) -> dict[str, dict]:
@@ -252,7 +286,7 @@ def _remote_inflight(job: Job, adapter, led) -> int:
     return sum(pushed[k]["size"] for k in keys if k in pushed)
 
 
-def _push_unit(job: Job, adapter, directory: Path, led, log, stop, poll) -> bool:
+def _push_unit(job: Job, adapter, directory: Path, led, log, stop, poll, hooks: Hooks) -> bool:
     manifest = Manifest.from_json((directory / "manifest.json").read_text())
     key = manifest.key
     free = adapter.free_bytes()
@@ -283,11 +317,15 @@ def _push_unit(job: Job, adapter, directory: Path, led, log, stop, poll) -> bool
     led.append("pushed", key, size=manifest.size, sha256=manifest.sha256, secs=secs,
                root=info["root"], members=info["members"],
                fingerprint=info.get("fingerprint", ""), revision=info.get("revision", 1))
+    hooks.owe("unit", f"{key}@{manifest.sha256[:16]}", key=key, size=manifest.size,
+              revision=info.get("revision", 1), sha256=manifest.sha256,
+              members=manifest.members, path=info["root"], paths=info["members"])
     log.info("pushed %s %d bytes in %.0fs (%.1f MB/s)", key, manifest.size, secs,
              manifest.size / 1e6 / max(secs, 1e-3))
     if job.sender.delete_source == "after_remote_size":
         _delete_source(key, info, led, log)
     shutil.rmtree(directory)
+    hooks.run_owed()
     return True
 
 

@@ -10,6 +10,7 @@ from dataclasses import asdict
 
 from . import __version__
 from .core import AlreadyRunning, PreflightError, adapter_for, preflight
+from .hooks import EVENTS
 from .job import JobError, enumerate_units, load_job
 from .receiver import receive
 from .sender import send
@@ -63,6 +64,11 @@ def build_parser() -> argparse.ArgumentParser:
     g = c.add_mutually_exclusive_group()
     g.add_argument("--install", action="store_true", help="write and enable it")
     g.add_argument("--uninstall", action="store_true", help="disable and remove it")
+    c = job_cmd("hooks", "list the hooks of a job, or try one")
+    c.add_argument("--side", choices=("sender", "receiver"), default="receiver")
+    c.add_argument("--test", choices=EVENTS, metavar="EVENT",
+                   help="run this side's hooks for unit, complete or failed now, with made-up "
+                   "data (\"test\": true); the ledger is not touched")
     c = job_cmd("status", "progress, throughput and ETA from the ledgers")
     c.add_argument("--side", choices=("sender", "receiver"), default="sender")
     c.add_argument("--scan-source", action="store_true", help="count remaining units (sender)")
@@ -72,6 +78,39 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _print(args, data: dict, text: str) -> None:
     print(json.dumps(data, indent=1, default=str) if args.json else text)
+
+
+def _hooks(args, job) -> int:
+    from .hooks import _env, describe
+    from .proc import run_hook
+
+    mine = [h for h in job.hooks if h.side == args.side]
+    if not args.test:
+        rows = [{"on": h.on, "side": h.side, "run": h.run, "timeout": h.timeout,
+                 "cwd": str(h.cwd) if h.cwd else None, "detach": h.detach} for h in job.hooks]
+        _print(args, {"hooks": rows}, "\n".join(
+            f"{h.side:<8} {h.on:<8} {h.shown}" + ("  [detached]" if h.detach else "")
+            for h in job.hooks) or "no hooks")
+        return 0
+    data = {"unit": {"key": "TEST", "path": str(job.state_dir), "paths": [], "size": 0},
+            "complete": {"units": 0, "bytes": 0, "finished_at": None},
+            "failed": {"key": "TEST", "error": "a test"}}[args.test]
+    payload = describe(job, args.side, args.test, {"test": True, **data})
+    log, bad, tried = job.state_dir / f"hooks-{args.side}.log", 0, 0
+    for h in (h for h in mine if h.on == args.test):
+        tried += 1
+        try:
+            run_hook(h.argv, payload=json.dumps(payload), env=_env(payload), cwd=h.cwd,
+                     timeout=h.timeout, detach=h.detach, log=log)
+            print(f"{'started' if h.detach else 'ok'}: {h.shown}")
+        except Exception as e:
+            bad += 1
+            print(f"FAILED: {h.shown}: {e}")
+    if not tried:
+        print(f"no {args.side} hooks for {args.test}")
+    else:
+        print(f"output: {log}")
+    return 1 if bad or not tried else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -157,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(svc.cron_line(job, args.side, args.schedule, poll=args.poll))
             return 0
+        if args.command == "hooks":
+            return _hooks(args, job)
         if args.command == "status":
             st = side_status(job, args.side, scan_source=args.scan_source, remote=args.remote)
             text = (f"{st.side}: {st.done} units, {human(st.done_bytes)}, "
@@ -177,13 +218,17 @@ def main(argv: list[str] | None = None) -> int:
             stop.set()
             return 130
         summary = asdict(result)
-        lists = ("failed", "settling")
+        lists = ("failed", "settling", "hooks_owed")
         counts = ", ".join(f"{k} {v}" for k, v in summary.items() if k not in lists)
         if left := summary.get("settling"):
             counts += f"; NOT sent, still settling: {', '.join(left)}"
         _print(args, summary, counts + (f"; failed: {', '.join(result.failed)}"
                                         if result.failed else ""))
-        return 1 if result.failed else 0
+        if result.hooks_owed:
+            print(f"ferry: hooks that did not succeed: {', '.join(result.hooks_owed)}; the next "
+                  f"run of this side repeats them (log: {job.state_dir}/hooks-"
+                  f"{'sender' if args.command == 'send' else 'receiver'}.log)", file=sys.stderr)
+        return 1 if result.failed or result.hooks_owed else 0
     except (JobError, PreflightError, AlreadyRunning, ValueError) as e:
         print(f"ferry: {e}", file=sys.stderr)
         return 2

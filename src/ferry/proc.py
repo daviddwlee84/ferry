@@ -6,9 +6,13 @@ multi-week transfer does not produce gigabytes of log.
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
+import os
 import re
+import signal
 import subprocess
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -133,6 +137,64 @@ def run_transfer(argv: list[str], *, log: Path | None = None) -> str:
     if code != 0:
         raise CommandError(argv, code, output)
     return output
+
+
+class HookStopped(RuntimeError):
+    """A hook was ended because ferry itself was told to stop."""
+
+
+def run_hook(argv: list[str], *, payload: str, env: dict[str, str], log: Path,
+             cwd: Path | None = None, timeout: float | None = None, detach: bool = False,
+             stop: threading.Event | None = None) -> None:
+    """Run a command of the user's (not a backend's: `env` is taken as it is).
+
+    `payload` is its stdin, its output goes to `log`. With `detach` it is only started, in a
+    session of its own. Otherwise it is waited for, and the whole group is ended at `timeout`
+    or when `stop` is set.
+    """
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile() as given, log.open("ab") as out:
+        given.write(payload.encode())
+        given.seek(0)
+        out.write(f"$ {' '.join(argv)}\n".encode())
+        out.flush()
+        begin = out.tell()
+        proc = subprocess.Popen(argv, stdin=given, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                cwd=cwd, start_new_session=True)
+    if detach:
+        # Reaped if it ends while ferry still runs; otherwise init takes it over.
+        threading.Thread(target=proc.wait, name="ferry-hook", daemon=True).start()
+        return
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while True:
+        try:
+            code = proc.wait(timeout=0.1)
+            break
+        except subprocess.TimeoutExpired:
+            if stop is not None and stop.is_set():
+                _end_group(proc)
+                raise HookStopped("ferry is stopping") from None
+            if deadline is not None and time.monotonic() >= deadline:
+                _end_group(proc)
+                raise TimeoutError(f"{argv[0]} took longer than {timeout:.0f}s") from None
+        except BaseException:  # Ctrl-C reaches ferry only: the hook has a session of its own
+            _end_group(proc)
+            raise
+    if code != 0:
+        with log.open("rb") as f:
+            f.seek(max(begin, log.stat().st_size - 4096))
+            raise CommandError(argv, code, f.read().decode("utf-8", "replace"))
+
+
+def _end_group(proc: subprocess.Popen) -> None:
+    for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 10)):
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, sig)
+        try:
+            proc.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def _append(log: Path, argv: list[str], output: str) -> None:

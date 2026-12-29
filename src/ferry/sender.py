@@ -10,7 +10,7 @@ import json
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .core import (
@@ -41,10 +41,11 @@ class SendResult:
     pushed_bytes: int
     source_deleted: int
     failed: list[str]
+    settling: list[str] = field(default_factory=list)  # left behind: too young for `settle`
 
 
 def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: float = 60,
-         stop: threading.Event | None = None) -> SendResult:
+         wait_settled: bool = False, stop: threading.Event | None = None) -> SendResult:
     stop = stop or threading.Event()
     log = logger(job, "sender")
     adapter = adapter_for(job, "sender")
@@ -60,6 +61,7 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
         pack_done = threading.Event()
         errors: list[BaseException] = []
         failed: list[str] = []
+        settling: list[str] = []
 
         def pack_loop() -> None:
             first_pass = True
@@ -76,8 +78,9 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                         led.append("failed", stage="inventory", error=str(e)[:500])
                         stop.wait(INITIAL_BACKOFF)
                         continue
+                    settling.clear()
                     for unit, fp, revision in _candidates(job, led, stage, first_pass,
-                                                          inventory, log):
+                                                          inventory, settling, log):
                         if stop.is_set():
                             return
                         _wait_pack_slot(job, stage, stop, log)
@@ -103,7 +106,7 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                         log.info("packed %s r%d %d bytes in %d parts", unit.key, revision,
                                  m.size, len(m.parts))
                     first_pass = False
-                    if not follow:
+                    if not follow and not (wait_settled and settling):
                         return
                     stop.wait(poll)
             except BaseException as e:  # surface to the main thread
@@ -149,17 +152,23 @@ def send(job: Job, *, follow: bool = False, allow_proxy: bool = False, poll: flo
                     stop.wait(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF)
             if not stop.is_set() and not follow:
-                done = {"finished_at": utcnow(), "pushed": len(led.keys("pushed"))}
+                done = {"finished_at": utcnow(), "pushed": len(led.keys("pushed")),
+                        "settling": settling}
                 adapter.put_text(json.dumps(done), sender_done_path(job.remote.prefix),
                                  job.state_dir / "scratch")
                 log.info("sender finished: %s", done)
+                if settling:
+                    log.warning("%d units were NOT sent, their files are younger than `settle`: "
+                                "%s; run again later or use --wait-settled", len(settling),
+                                ", ".join(settling))
         finally:
             stop.set()
             packer.join(timeout=60)
         pushed = led.keys("pushed")
         led.append("stop")
         return SendResult(pushed=len(pushed), pushed_bytes=sum(r["size"] for r in pushed.values()),
-                          source_deleted=len(led.keys("source_deleted")), failed=failed)
+                          source_deleted=len(led.keys("source_deleted")), failed=failed,
+                          settling=settling)
 
 
 def _sent(led) -> dict[str, dict]:
@@ -172,8 +181,10 @@ def _sent(led) -> dict[str, dict]:
 
 
 def _candidates(job: Job, led, stage: Path, first_pass: bool, inventory: dict[str, str],
-                log):
-    """Units to pack now: new, or changed since last sent; seeded ones are recorded."""
+                settling: list[str], log):
+    """Units to pack now: new, or changed since last sent; seeded ones are recorded.
+
+    Units held back by `settle` are added to `settling`."""
     sent = _sent(led)
     units = enumerate_units(job.units)
     recheck = None
@@ -194,6 +205,7 @@ def _candidates(job: Job, led, stage: Path, first_pass: bool, inventory: dict[st
             continue
         if job.units.settle_seconds and now - fp.newest_mtime < job.units.settle_seconds:
             log.info("%s still settling (newest file %.0fs old)", unit.key, now - fp.newest_mtime)
+            settling.append(unit.key)
             continue
         if not prev and inventory.get(unit.key) == fp.digest:
             led.append("seeded", unit.key, fingerprint=fp.digest, size=fp.bytes, files=fp.files,

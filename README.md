@@ -56,7 +56,7 @@ Documentation tooling is not part of ferry's runtime dependencies.
 
 ```bash
 uv tool install git+https://github.com/daviddwlee84/ferry   # CLI on PATH
-# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.3.0
+# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.4.0
 ```
 
 Releases are tagged `vX.Y.Z` (semantic versioning, 0.x while the config and ledger

@@ -56,7 +56,7 @@ Documentation tooling is not part of ferry's runtime dependencies.
 
 ```bash
 uv tool install git+https://github.com/daviddwlee84/ferry   # CLI on PATH
-# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.4.0
+# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.5.0
 ```
 
 Releases are tagged `vX.Y.Z` (semantic versioning, 0.x while the config and ledger
@@ -128,7 +128,16 @@ max_inflight = "1.5TB"
 egress = "direct"                             # direct | any
 # trusted_interfaces = ["Meta"]               # TUN you verified routes this backend DIRECT
 options = { download_threads = 4 }
+
+# [[hooks]]                                   # run a command when something has happened
+# on = "complete"                             # unit | complete | failed
+# side = "receiver"                           # on which host: sender | receiver
+# run = ["/srv/bin/process-new-days.sh"]      # list: executed as is; string: /bin/sh -c
+# detach = true                               # for long work: start it and do not wait
 ```
+
+[Hooks](docs/hooks.md) start the next step when a transfer is done, instead of a script that
+counts files: they are told once per unit or batch, and repeated if they fail.
 
 Adapter options:
 
@@ -183,6 +192,7 @@ ferry plan job.toml                       # units found under the source root
 ferry send job.toml [--follow]            # until every unit is pushed (then marks done)
 ferry receive job.toml [--once|--follow]  # until the sender is done and the relay is empty
 ferry inventory job.toml [--root PATH]     # receiver: publish fingerprints for seeding
+ferry hooks job.toml [--side sender] [--test EVENT]  # list hooks, or try them
 ferry status job.toml [--side receiver] [--scan-source] [--remote] [--json]
 ```
 

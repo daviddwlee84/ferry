@@ -6,6 +6,21 @@ formats may still change between minor versions).
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-30
+
+### Added
+- Hooks: `[[hooks]]` tables in a job run a command when a unit has arrived or was uploaded
+  (`unit`), when a whole batch is there (`complete`), or when a unit was given up on or a run
+  ended with an error (`failed`). `unit` and `complete` hooks run at least once: what is due is
+  written to the ledger first, and a hook that failed or was cut short is repeated.
+- `ferry hooks job.toml`: list a job's hooks; `--test EVENT` runs them with made-up data.
+- `ferry status` counts the hooks that have not succeeded yet.
+
+### Changed
+- A sender that starts again removes the finished mark of its last run. Before, a receiver that
+  looked at the relay between two units of a second batch could end too early.
+- `ferry send` and `ferry receive` also exit 1 when a hook did not succeed.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
@@ -79,6 +94,7 @@ source deletion policies; direct-egress guard; per-side bandwidth caps; host-wid
 budget, transfer windows and daily quotas; configuration wizard; systemd/cron service
 generation; documentation site.
 
+[0.5.0]: https://github.com/daviddwlee84/ferry/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/daviddwlee84/ferry/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/daviddwlee84/ferry/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/daviddwlee84/ferry/compare/v0.1.0...v0.2.0

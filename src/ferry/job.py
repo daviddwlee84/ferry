@@ -13,6 +13,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .hooks import EVENTS, SIDES, Hook
 from .protocol import KEY_RE as _KEY
 from .sizes import parse_size
 from .windows import Schedule, Window
@@ -115,6 +116,7 @@ class Job:
     sender: SenderSpec
     receiver: ReceiverSpec | None
     remote: RemoteSpec
+    hooks: tuple[Hook, ...] = ()
 
 
 def _duration(value: str | int | float) -> float:
@@ -135,6 +137,37 @@ def parse_schedule(data: dict, direction: str) -> Schedule:
 
 def _path(value: str) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(value)))
+
+
+def parse_hooks(items: object) -> tuple[Hook, ...]:
+    """`[[hooks]]` tables. A misspelt one is an error: it would be missed only when it is needed."""
+    if not isinstance(items, list) or not all(isinstance(h, dict) for h in items):
+        raise JobError("hooks must be written as [[hooks]] tables")
+    out = []
+    for n, h in enumerate(items, 1):
+        where = f"hooks #{n}"
+        if unknown := set(h) - {"on", "side", "run", "timeout", "cwd", "detach"}:
+            raise JobError(f"{where}: unknown setting {', '.join(sorted(unknown))}")
+        if h.get("on") not in EVENTS:
+            raise JobError(f"{where}: on must be one of {EVENTS}")
+        if h.get("side") not in SIDES:  # the same job file is often used on both hosts
+            raise JobError(f"{where}: side must be one of {SIDES}")
+        run = h.get("run")
+        if isinstance(run, list) and run and all(isinstance(a, str) for a in run) and run[0]:
+            run = (os.path.expanduser(run[0]), *run[1:])
+        elif not (isinstance(run, str) and run.strip()):
+            raise JobError(f"{where}: run must be a command line or a list of arguments")
+        detach = h.get("detach", False)
+        if not isinstance(detach, bool):
+            raise JobError(f"{where}: detach must be true or false")
+        timeout = _duration(h["timeout"]) if "timeout" in h else None
+        if timeout is not None and (timeout <= 0 or detach):
+            raise JobError(f"{where}: timeout must be positive, and has no meaning with detach")
+        out.append(Hook(on=h["on"], side=h["side"], run=run, timeout=timeout, detach=detach,
+                        cwd=_path(h["cwd"]) if "cwd" in h else None))
+    if len({h.ident for h in out}) != len(out):
+        raise JobError("two hooks are the same")
+    return tuple(out)
 
 
 def load_job(path: str | Path) -> Job:
@@ -200,7 +233,8 @@ def job_from_dict(data: dict, path: Path | None = None) -> Job:
             raise JobError(f"remote.egress must be one of {EGRESS_POLICIES}")
     except KeyError as e:
         raise JobError(f"missing required job field {e}") from None
-    return Job(name, path, state_dir, units, sender, receiver, remote)
+    return Job(name, path, state_dir, units, sender, receiver, remote,
+               parse_hooks(data.get("hooks", [])))
 
 
 def enumerate_units(spec: UnitsSpec) -> list[Unit]:

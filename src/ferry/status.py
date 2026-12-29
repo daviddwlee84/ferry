@@ -62,6 +62,12 @@ def side_status(job: Job, side: str, *, scan_source: bool = False,
             extra["remaining_units"] = len(remaining)
             if avg and rate:
                 extra["eta_hours"] = round(len(remaining) * avg / 1e6 / rate / 3600, 1)
+    if job.hooks:
+        import logging
+
+        from .hooks import Hooks
+        owed = Hooks(job, side, ledger(job, side), logging.getLogger("ferry")).owed()
+        extra["hooks_owed"] = len(owed)
     if remote:
         adapter = adapter_for(job, side)
         extra["remote_free_bytes"] = adapter.free_bytes()

@@ -56,7 +56,7 @@ Documentation tooling is not part of ferry's runtime dependencies.
 
 ```bash
 uv tool install git+https://github.com/daviddwlee84/ferry   # CLI on PATH
-# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.5.0
+# or as a dependency:  ferry @ git+https://github.com/daviddwlee84/ferry@v0.6.0
 ```
 
 Releases are tagged `vX.Y.Z` (semantic versioning, 0.x while the config and ledger
@@ -104,6 +104,7 @@ keys_from = "_manifests/*.json"               # key = file stem / dir name
 members = ["order/{key}", "trans/{key}", "_manifests/{key}.json"]
 # or: glob = "exports/*.parquet"  (each match is a unit); pack = "none" sends files as-is
 settle = "6h"                                 # skip units with files newer than this
+# min_key = "2026-06-15"                       # leave out units whose key sorts before this
 resend_changed = true                         # re-send units whose fingerprint changed
 recheck_recent = 30                           # after the first pass, recheck newest 30 keys
 

@@ -46,6 +46,8 @@ class UnitsSpec:
     resend_changed: bool = True
     #: After the first pass, only the newest N keys are re-fingerprinted each round.
     recheck_recent: int | None = None
+    #: Units whose key sorts before this one are not part of the job.
+    min_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,7 +189,10 @@ def job_from_dict(data: dict, path: Path | None = None) -> Job:
                           pack=u.get("pack", "tar"),
                           settle_seconds=_duration(u.get("settle", 0)),
                           resend_changed=bool(u.get("resend_changed", True)),
-                          recheck_recent=u.get("recheck_recent"))
+                          recheck_recent=u.get("recheck_recent"),
+                          min_key=u.get("min_key"))
+        if units.min_key is not None and not isinstance(units.min_key, str):
+            raise JobError("units.min_key must be a string in quotes")
         if bool(units.keys_from) == bool(units.glob):
             raise JobError("units needs exactly one of keys_from (+members) or glob")
         if units.keys_from and not units.members:
@@ -256,6 +261,8 @@ def enumerate_units(spec: UnitsSpec) -> list[Unit]:
             if key in units:
                 raise JobError(f"two glob matches map to key {key!r}")
             units[key] = Unit(key, root, (str(match.relative_to(root)),))
+    if spec.min_key is not None:
+        units = {k: u for k, u in units.items() if k >= spec.min_key}
     if spec.pack == "none":
         for unit in units.values():
             if len(unit.members) != 1 or not (root / unit.members[0]).is_file():

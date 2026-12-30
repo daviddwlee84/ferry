@@ -3,9 +3,11 @@ import dataclasses
 import os
 import time
 
+import pytest
+
 from ferry.fingerprint import fingerprint
 from ferry.inventory import build_inventory, publish_inventory
-from ferry.job import ReceiverSpec, UnitsSpec, enumerate_units, job_from_dict
+from ferry.job import JobError, ReceiverSpec, UnitsSpec, enumerate_units, job_from_dict
 from ferry.protocol import Ledger
 from ferry.receiver import receive
 from ferry.sender import send
@@ -129,3 +131,22 @@ def test_trusted_interface_is_accepted(make_job):
                          "remote": {"adapter": "local", "prefix": "/p",
                                     "trusted_interfaces": ["Meta"], "options": {"root": "/"}}})
     assert job.remote.trusted_interfaces == ("Meta",)
+
+
+def test_min_key_leaves_out_what_sorts_before_it(make_job):
+    job, src, _, mirror = _mirror_job(make_job)
+    everything = [u.key for u in enumerate_units(job.units)]
+    first = everything[1]
+    job = dataclasses.replace(job, units=dataclasses.replace(job.units, min_key=first))
+    assert [u.key for u in enumerate_units(job.units)] == everything[1:]
+    send(job, **FAST)
+    receive(job, **FAST)
+    assert set(Ledger(job.state_dir / "sender.jsonl").keys("pushed")) == set(everything[1:])
+    assert not (mirror / "order" / "ours" / everything[0]).exists()
+
+
+def test_min_key_is_text(tmp_path):
+    data = {"name": "j", "units": {"root": str(tmp_path), "glob": "*", "min_key": 20260615},
+            "remote": {"adapter": "local", "prefix": "/x", "options": {"root": str(tmp_path)}}}
+    with pytest.raises(JobError, match="min_key"):
+        job_from_dict(data, tmp_path / "j.toml")

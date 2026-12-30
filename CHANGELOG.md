@@ -6,6 +6,12 @@ formats may still change between minor versions).
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-30
+
+### Added
+- `min_key` in `[units]` leaves out units whose key sorts before it, such as the days before a
+  date in a folder that holds one directory per day.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
@@ -94,6 +100,7 @@ source deletion policies; direct-egress guard; per-side bandwidth caps; host-wid
 budget, transfer windows and daily quotas; configuration wizard; systemd/cron service
 generation; documentation site.
 
+[0.6.0]: https://github.com/daviddwlee84/ferry/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/daviddwlee84/ferry/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/daviddwlee84/ferry/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/daviddwlee84/ferry/compare/v0.2.0...v0.3.0

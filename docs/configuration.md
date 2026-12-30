@@ -79,6 +79,7 @@ Keep unit paths non-overlapping, especially when extracting or deleting sources.
 | Optional unit setting | Behavior |
 | --- | --- |
 | `settle = "6h"` | Skip units whose newest file is younger than this; default is no delay. `send --wait-settled` waits for them. |
+| `min_key = "2026-06-15"` | Leave out units whose key sorts before this one, for example the days before a date. |
 | `resend_changed = true` | Default; resend changed fingerprints when source deletion is `never`. |
 | `recheck_recent = 30` | In follow mode, limit repeat checks to the last 30 sorted keys; unset checks all. |
 
